@@ -1,0 +1,14 @@
+[Unit]
+Description=Http endpoint to see status of systemd service
+
+[Service]
+Type=simple
+User=*USER*
+ExecStart=/usr/bin/systemd_http_status
+Restart=on-failure
+RestartSec=10
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
+
