@@ -10,10 +10,10 @@
   ```
   Services takes a list sepperated by `,`.
   The endpoint responds with a json:
-  [api](images/api.png)
+  ![api](images/api.png)
 
   The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs:
-  [log](images/log.png)
+  ![log](images/log.png)
 
   There are 3 options:
   * Kernel Logs
@@ -28,7 +28,7 @@
     This corresponds to the command `journalctl CONTAINER_NAME=<name>`.
 
   Output example:
-  [out](images/out.png)
+  ![out](images/out.png)
 
 # Notes
   * By default the log viewer shows the tail of the log with the last 50 lines.
