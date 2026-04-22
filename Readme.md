@@ -43,9 +43,9 @@
     ```
 
   * Nice things to pipe to journald
-    ** Nginx `accesss.log`
-    ** Netbird logs
-    ** Docker logs
+    * Nginx `accesss.log`
+    * Netbird logs
+    * Docker logs
 
   The kernel logs will show firewall blocks (maybe check logging is on if tou are using UFW for example).
 
