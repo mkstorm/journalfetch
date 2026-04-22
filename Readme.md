@@ -10,6 +10,7 @@
   ```
   Services takes a list sepperated by `,`.
   The endpoint responds with a json:
+  
   ![api](images/api.png)
 
   The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs:
