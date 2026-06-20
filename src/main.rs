@@ -7,11 +7,13 @@ use axum::{
 };
 use chrono::{DateTime, Local};
 //use prometheus::{Encoder, IntCounterVec, Registry, TextEncoder, opts};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::error::Error;
 use systemctl;
 use systemd::journal::OpenOptions;
+use tokio::fs::read_to_string;
+use tokio::process::Command;
 
 #[derive(Deserialize)]
 struct Params {
@@ -23,10 +25,21 @@ struct Input {
     text: String,
 }
 
+#[derive(Serialize)]
+struct SystemMetrics {
+    cpu: f32,
+    memory: f32,
+    load_avg: String,
+    disk: u8,
+    network: String,
+    uptime: String,
+}
+
 #[tokio::main]
 async fn main() {
     let app = Router::new()
         .route("/api", get(api_params))
+        .route("/api/system", get(api_system))
         .route("/log", get(page))
         .route("/process", post(process))
         .route("/processkern", post(processkern))
@@ -131,6 +144,42 @@ async fn page() -> Html<&'static str> {
                     box-shadow: 0 0 10px rgba(0,0,0,0.5);
                 }
 
+         .system-info {
+                    display: grid;
+                    grid-template-columns: repeat(2, 1fr);
+                    gap: 15px;
+                    margin-bottom: 20px;
+                }
+
+                .info-card {
+                    background: #2a2a2a;
+                    border-radius: 8px;
+                    padding: 16px;
+                    border: 1px solid #3a3a3a;
+                    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+                }
+
+                .info-card .label {
+                    color: #999;
+                    font-size: 13px;
+                    text-transform: uppercase;
+                    letter-spacing: 0.5px;
+                    margin-bottom: 8px;
+                }
+
+                .info-card .value {
+                    color: #fff;
+                    font-size: 20px;
+                    font-weight: 600;
+                }
+
+                /* Optional: stack into one column on smaller screens */
+                @media (max-width: 768px) {
+                    .system-info {
+                        grid-template-columns: 1fr;
+                    }
+                }
+
                 h1 {
                     margin-bottom: 20px;
                 }
@@ -138,8 +187,47 @@ async fn page() -> Html<&'static str> {
         </head>
         <body>
             <div class="container">
-                <h1>Systemd Log Viewer</h1>
+                <h1>Log Viewer</h1>
 
+                <div class="input-wrapper">
+                    <input disabled placeholder="System Metrics" />
+                    <button class="inline-btn" onclick="refreshSystemMetrics()">Refresh</button>
+                </div>
+
+            <br>
+
+            <div class="system-info"> 
+                <div class="info-card">
+                    <div class="label">CPU Usage</div>
+                    <div id="cpuUsage" class="value">-- %</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">Memory Usage</div>
+                    <div id="memUsage" class="value">-- %</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">Load Avg</div>
+                    <div id="loadAvg" class="value">--</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">Disk Usage</div>
+                    <div id="diskUsage" class="value">-- %</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">Network RX/TX</div>
+                    <div id="networkUsage" class="value">--</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">Uptime</div>
+                    <div id="uptime" class="value">--</div>
+                </div>
+            </div>
+        
             <div class="input-row">
                 <div class="input-wrapper">
                 <input disabled placeholder="Kernel Logs" />
@@ -161,6 +249,9 @@ async fn page() -> Html<&'static str> {
             </div>
 
             <script>
+                document.addEventListener("DOMContentLoaded", () => {
+                    refreshSystemMetrics();
+                });
                 async function handleClick() {
                     const input = document.getElementById('inputBox').value;
                     const output = document.getElementById('output');
@@ -183,6 +274,40 @@ async fn page() -> Html<&'static str> {
                         output.scrollTop = output.scrollHeight;
                     } catch (err) {
                         output.textContent = "Error: " + err;
+                    }
+                }
+                        async function refreshSystemMetrics() {
+                    try {
+                        const res = await fetch("/api/system");
+
+                    if (!res.ok) {
+                        throw new Error(`HTTP error! status: ${res.status}`);
+                    }
+
+                    const data = await res.json();
+
+                    document.getElementById("cpuUsage").textContent =
+                        `${data.cpu.toFixed(1)} %`;
+                    document.getElementById("memUsage").textContent =
+                        `${data.memory.toFixed(1)} %`;
+                    document.getElementById("loadAvg").textContent =
+                        data.load_avg;
+                    document.getElementById("diskUsage").textContent =
+                        `${data.disk} %`;
+                    document.getElementById("networkUsage").textContent =
+                        data.network;
+                    document.getElementById("uptime").textContent =
+                        data.uptime;
+
+                    } catch (err) {
+                        console.error("Failed to fetch system metrics:", err);
+
+                        document.getElementById("cpuUsage").textContent = "ERR";
+                        document.getElementById("memUsage").textContent = "ERR";
+                        document.getElementById("loadAvg").textContent = "ERR";
+                        document.getElementById("diskUsage").textContent = "ERR";
+                        document.getElementById("networkUsage").textContent = "ERR";
+                        document.getElementById("uptime").textContent = "ERR";
                     }
                 }
                 async function handleClickCont() {
@@ -448,4 +573,97 @@ async fn check_logs_kernel() -> impl IntoResponse {
         }
         Err(e) => format!("Error fetching logs: {}", e),
     }
+}
+
+async fn api_system() -> Json<SystemMetrics> {
+    Json(SystemMetrics {
+        cpu: get_cpu().await,
+        memory: get_memory().await,
+        load_avg: get_load_avg().await,
+        disk: get_disk().await,
+        network: get_network().await,
+        uptime: get_uptime().await,
+    })
+}
+
+async fn get_uptime() -> String {
+    let data = read_to_string("/proc/uptime").await.unwrap();
+    let seconds: f64 = data.split_whitespace().next().unwrap().parse().unwrap();
+
+    let mins = (seconds / 60.0) as u64;
+    let hours = mins / 60;
+    let days = hours / 24;
+
+    format!("{}d {}h {}m", days, hours % 24, mins % 60)
+}
+async fn get_cpu() -> f32 {
+    let stat = read_to_string("/proc/stat").await.unwrap();
+
+    let line = stat.lines().next().unwrap();
+    let parts: Vec<f32> = line
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|v| v.parse::<f32>().ok())
+        .collect();
+
+    let idle = parts[3];
+    let total: f32 = parts.iter().sum();
+
+    let usage = (1.0 - idle / total) * 100.0;
+    usage
+}
+async fn get_memory() -> f32 {
+    let meminfo = read_to_string("/proc/meminfo").await.unwrap();
+
+    let mut total = 0.0;
+    let mut available = 0.0;
+
+    for line in meminfo.lines() {
+        if line.starts_with("MemTotal:") {
+            total = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        }
+        if line.starts_with("MemAvailable:") {
+            available = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        }
+    }
+
+    ((total - available) / total) * 100.0
+}
+async fn get_network() -> String {
+    let net = read_to_string("/proc/net/dev").await.unwrap();
+
+    let mut rx: u64 = 0;
+    let mut tx: u64 = 0;
+
+    for line in net.lines().skip(2) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+
+        let rx_bytes: u64 = parts[1].parse().unwrap_or(0);
+        let tx_bytes: u64 = parts[9].parse().unwrap_or(0);
+
+        rx += rx_bytes;
+        tx += tx_bytes;
+    }
+
+    format!(
+        "RX: {} MB | TX: {} MB | Since last Reboot",
+        rx / 1024 / 1024,
+        tx / 1024 / 1024
+    )
+}
+async fn get_load_avg() -> String {
+    let load = read_to_string("/proc/loadavg").await.unwrap();
+    let parts: Vec<&str> = load.split_whitespace().collect();
+
+    format!("1m: {} | 5m: {} | 15m: {}", parts[0], parts[1], parts[2])
+}
+async fn get_disk() -> u8 {
+    let output = Command::new("df").args(["-h", "/"]).output().await.unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().nth(1).unwrap();
+
+    let usage_str = line.split_whitespace().nth(4).unwrap(); // "63%"
+
+    usage_str.trim_end_matches('%').parse().unwrap_or(0)
 }
