@@ -13,8 +13,8 @@
   
   ![api](images/api.png)
 
-  The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs:
-  ![log](images/log.png)
+  The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs. It also shows some simpl system metrics with a refresh button:
+  ![log](images/log1.png)
 
   There are 3 options:
   * Kernel Logs
