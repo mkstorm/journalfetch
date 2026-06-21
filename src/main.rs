@@ -5,10 +5,12 @@ use axum::{
     response::Html,
     routing::{get, post},
 };
+use bollard::Docker;
+use bollard::query_parameters::ListContainersOptions;
 use chrono::{DateTime, Local};
-//use prometheus::{Encoder, IntCounterVec, Registry, TextEncoder, opts};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use std::error::Error;
 use systemctl;
 use systemd::journal::OpenOptions;
@@ -66,7 +68,7 @@ async fn page() -> Html<&'static str> {
 
                 .container {
                     max-width: 1500px;
-                    margin: 40px auto;
+                    margin: 0px auto;
                     padding: 20px;
                 }
 
@@ -136,25 +138,45 @@ async fn page() -> Html<&'static str> {
                     height: 800px;
                     background-color: #111;
                     border-radius: 8px;
-                    padding: 15px;
-                    overflow-y: scroll;
+                    overflow-y: auto;
                     font-family: monospace;
                     font-size: 14px;
-                    white-space: pre-wrap;
                     box-shadow: 0 0 10px rgba(0,0,0,0.5);
                 }
 
-         .system-info {
+                /* sticky status header */
+                .status-bar {
+                    position: sticky;
+                    top: 0;
+                    z-index: 10;
+
+                    background: #222;
+                    color: #ddd;
+                    padding: 10px 12px;
+                    border-bottom: 1px solid #333;
+                    font-weight: bold;
+                }
+
+                /* logs area */
+                .logs {
+                    margin: 0;
+                    padding: 15px;
+                    overflow-y: auto;
+                    height: 750px;
+
+                }
+
+                .system-info {
                     display: grid;
-                    grid-template-columns: repeat(2, 1fr);
-                    gap: 15px;
+                    grid-template-columns: 1fr 1fr 2fr 1fr 3fr 1fr;
+                    gap: 10px;
                     margin-bottom: 20px;
                 }
 
                 .info-card {
                     background: #2a2a2a;
                     border-radius: 8px;
-                    padding: 16px;
+                    padding: 10px;
                     border: 1px solid #3a3a3a;
                     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
                 }
@@ -169,7 +191,7 @@ async fn page() -> Html<&'static str> {
 
                 .info-card .value {
                     color: #fff;
-                    font-size: 20px;
+                    font-size: 16px;
                     font-weight: 600;
                 }
 
@@ -227,7 +249,7 @@ async fn page() -> Html<&'static str> {
                     <div id="uptime" class="value">--</div>
                 </div>
             </div>
-        
+
             <div class="input-row">
                 <div class="input-wrapper">
                 <input disabled placeholder="Kernel Logs" />
@@ -245,18 +267,25 @@ async fn page() -> Html<&'static str> {
                 </div>
             </div>
 
-                <div id="output" class="output">Logs will appear here...</div>
+            <div class="output">
+                <div id="statusBar" class="status-bar"></div>
+                <pre id="logs" class="logs">
+Logs Will Appear Here
+                </pre>
             </div>
+        </div>
 
             <script>
                 document.addEventListener("DOMContentLoaded", () => {
                     refreshSystemMetrics();
                 });
+
                 async function handleClick() {
                     const input = document.getElementById('inputBox').value;
-                    const output = document.getElementById('output');
+                    const statusBar = document.getElementById('statusBar');
+                    const logs = document.getElementById('logs');
 
-                    output.textContent = "Loading...";
+                    logs.textContent = "Loading...";
 
                     try {
                         const res = await fetch('/process', {
@@ -267,16 +296,26 @@ async fn page() -> Html<&'static str> {
                             body: JSON.stringify({ text: input })
                         });
 
-                        const data = await res.text();
-                        output.textContent = data;
+                        const data = await res.json();
 
-                        // Auto-scroll to bottom
-                        output.scrollTop = output.scrollHeight;
+                        const service = data.service;
+                        const state = data.state;
+                        const serviceLogs = data.logs;
+
+                        logs.textContent = serviceLogs;
+
+                        statusBar.textContent =
+                            `${service} is running: ${state}`;
+
+                        logs.scrollTop = logs.scrollHeight;
+
                     } catch (err) {
-                        output.textContent = "Error: " + err;
+                           statusBar.textContent = "Error";
+                            logs.textContent = String(err);
                     }
                 }
-                        async function refreshSystemMetrics() {
+
+                async function refreshSystemMetrics() {
                     try {
                         const res = await fetch("/api/system");
 
@@ -312,9 +351,10 @@ async fn page() -> Html<&'static str> {
                 }
                 async function handleClickCont() {
                     const input = document.getElementById('inputBoxCont').value;
-                    const output = document.getElementById('output');
+                    const statusBar = document.getElementById('statusBar');
+                    const logs = document.getElementById('logs');
 
-                    output.textContent = "Loading...";
+                    logs.textContent = "Loading...";
 
                     try {
                         const res = await fetch('/processcont', {
@@ -325,17 +365,29 @@ async fn page() -> Html<&'static str> {
                             body: JSON.stringify({ text: input })
                         });
 
-                        const data = await res.text();
-                        output.textContent = data;
+                        const data = await res.json();
+
+                        const service = data.service;
+                        const state = data.state;
+                        const serviceLogs = data.logs;
+
+                        logs.textContent = serviceLogs;
+
+                        statusBar.textContent =
+                            `${service} is running: ${state}`;
 
                         // Auto-scroll to bottom
-                        output.scrollTop = output.scrollHeight;
+                        logs.scrollTop = logs.scrollHeight;
                     } catch (err) {
-                        output.textContent = "Error: " + err;
+                           statusBar.textContent = "Error";
+                           logs.textContent = String(err);
                     }
                 }
                 async function handleClickKern() {
-                    const output = document.getElementById('output');
+                    const output = document.getElementById('logs');
+                    const statusBar = document.getElementById('statusBar');
+
+                    statusBar.textContent = "";
                     output.textContent = "Loading...";
 
                     try {
@@ -359,18 +411,20 @@ async fn page() -> Html<&'static str> {
     )
 }
 
-async fn process(Json(payload): Json<Input>) -> impl IntoResponse {
-    let result = check_logs(payload.text).await.into_response();
+async fn process(Json(payload): Json<Input>) -> Json<serde_json::Value> {
+    let result = check_logs(payload.text).await;
+    //println!("{}", serde_json::to_string_pretty(&result).unwrap());
     //let result = format!("Server processed: {}", payload.text);
 
-    result
+    Json(result)
 }
 
-async fn processcont(Json(payload): Json<Input>) -> impl IntoResponse {
-    let result = check_logs_container(payload.text).await.into_response();
+async fn processcont(Json(payload): Json<Input>) -> Json<serde_json::Value> {
+    let result = check_logs_container(payload.text).await;
+    //println!("{}", serde_json::to_string_pretty(&result).unwrap());
     //let result = format!("Server processed: {}", payload.text);
 
-    result
+    Json(result)
 }
 
 async fn processkern() -> impl IntoResponse {
@@ -428,35 +482,100 @@ async fn check_services(
     Json(json!(entries))
 }
 
-async fn check_logs(service: String) -> impl IntoResponse {
+async fn check_logs(service: String) -> serde_json::Value {
     let mut entry = String::new();
     if service.ends_with(".service") {
         entry = service.clone();
     } else {
         entry = format!("{}.service", service);
     };
+    let systemctl = systemctl::SystemCtl::default();
+    let service_check = check_services(systemctl, entry.clone()).await;
+    let json_service = service_check
+        .0
+        .get(0)
+        .and_then(|v| v.get("service"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+
+    //println!("{}", json_service);
+
+    let json_state = service_check
+        .0
+        .get(0)
+        .and_then(|v| v.get("running"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+
+    //println!("{}", json_state);
+
     match last_n_logs_for_unit(&entry, 50) {
         Ok(logs) => {
             if logs.is_empty() {
-                format!("No logs found for '{}'", service)
+                json!({
+                    "service": json_service,
+                    "state": json_state,
+                    "logs": format!("No logs found for '{}'", service),
+                })
             } else {
-                logs.join("\n")
+                json!({
+                    "service": json_service,
+                    "state": json_state,
+                    "logs": logs.join("\n"),
+                })
             }
         }
-        Err(e) => format!("Error fetching logs: {}", e),
+        Err(e) => {
+            json!({
+                "service": json_service,
+                "state": json_state,
+                "logs": format!("Error fetching logs: {}", e),
+
+            })
+        }
     }
 }
 
-async fn check_logs_container(name: String) -> impl IntoResponse {
+async fn check_logs_container(name: String) -> serde_json::Value {
+    let docker = Docker::connect_with_local_defaults().unwrap();
+
+    let mut filters = HashMap::new();
+    filters.insert("name".to_string(), vec![name.clone()]);
+
+    let options = ListContainersOptions {
+        all: false, // only running containers
+        filters: Some(filters),
+        ..Default::default()
+    };
+
+    let result: bool = match docker.list_containers(Some(options)).await {
+        Ok(containers) => !containers.is_empty(),
+        Err(_) => false,
+    };
+
     match last_n_logs_for_cont(&name, 50) {
         Ok(logs) => {
             if logs.is_empty() {
-                format!("No logs found")
+                json!({
+                    "service": name,
+                    "state": result.to_string(),
+                    "logs": format!("No logs found for '{}'", name),
+                })
             } else {
-                logs.join("\n")
+                json!({
+                    "service": name,
+                    "state": result.to_string(),
+                    "logs": logs.join("\n"),
+                })
             }
         }
-        Err(e) => format!("Error fetching logs: {}", e),
+        Err(e) => {
+            json!({
+                "service": name,
+                "state": result.to_string(),
+                "logs": format!("Error fetching logs: {}", e),
+            })
+        }
     }
 }
 
