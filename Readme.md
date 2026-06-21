@@ -14,7 +14,10 @@
   ![api](images/api.png)
 
   The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs. It also shows some simpl system metrics with a refresh button:
-  ![log](images/log1.png)
+  ![log](images/log3.png)
+
+  When querying logs for a service or a container, a sticky bar on top of the logs section will appear indicating if the service or docker container is running:
+  ![sticky](images/state.png)
 
   There are 3 options:
   * Kernel Logs
