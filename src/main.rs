@@ -31,10 +31,12 @@ struct Input {
 struct SystemMetrics {
     cpu: f32,
     memory: f32,
-    load_avg: String,
+    login_ssh: String,
+    login_auth: String,
     disk: u8,
     network: String,
     uptime: String,
+    io: String,
 }
 
 #[tokio::main]
@@ -168,7 +170,7 @@ async fn page() -> Html<&'static str> {
 
                 .system-info {
                     display: grid;
-                    grid-template-columns: 1fr 1fr 2fr 1fr 3fr 1fr;
+                    grid-template-columns: 1fr 1fr 1fr 1fr 1fr 1fr 1fr 1fr;
                     gap: 10px;
                     margin-bottom: 20px;
                 }
@@ -230,18 +232,28 @@ async fn page() -> Html<&'static str> {
                 </div>
 
                 <div class="info-card">
-                    <div class="label">Load Avg</div>
-                    <div id="loadAvg" class="value">--</div>
-                </div>
-
-                <div class="info-card">
                     <div class="label">Disk Usage</div>
                     <div id="diskUsage" class="value">-- %</div>
                 </div>
 
                 <div class="info-card">
-                    <div class="label">Network RX/TX</div>
+                    <div class="label">Disk I/O 5m</div>
+                    <div id="disk_io" class="value">--</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">Network D/U 5m</div>
                     <div id="networkUsage" class="value">--</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">SSH last 24hr</div>
+                    <div id="login_ssh" class="value">--</div>
+                </div>
+
+                <div class="info-card">
+                    <div class="label">Authelia last 24hr</div>
+                    <div id="login_auth" class="value">--</div>
                 </div>
 
                 <div class="info-card">
@@ -329,24 +341,30 @@ Logs Will Appear Here
                         `${data.cpu.toFixed(1)} %`;
                     document.getElementById("memUsage").textContent =
                         `${data.memory.toFixed(1)} %`;
-                    document.getElementById("loadAvg").textContent =
-                        data.load_avg;
+                    document.getElementById("login_ssh").textContent =
+                        data.login_ssh;
+                    document.getElementById("login_auth").textContent =
+                        data.login_auth;
                     document.getElementById("diskUsage").textContent =
                         `${data.disk} %`;
                     document.getElementById("networkUsage").textContent =
                         data.network;
                     document.getElementById("uptime").textContent =
                         data.uptime;
+                    document.getElementById("disk_io").textContent =
+                        data.io;
 
                     } catch (err) {
                         console.error("Failed to fetch system metrics:", err);
 
                         document.getElementById("cpuUsage").textContent = "ERR";
                         document.getElementById("memUsage").textContent = "ERR";
-                        document.getElementById("loadAvg").textContent = "ERR";
+                        document.getElementById("login_ssh").textContent = "ERR";
                         document.getElementById("diskUsage").textContent = "ERR";
                         document.getElementById("networkUsage").textContent = "ERR";
                         document.getElementById("uptime").textContent = "ERR";
+                        document.getElementById("disk_io").textContent = "ERR";
+                        document.getElementById("login_auth").textContent = "ERR";
                     }
                 }
                 async function handleClickCont() {
@@ -698,9 +716,11 @@ async fn api_system() -> Json<SystemMetrics> {
     Json(SystemMetrics {
         cpu: get_cpu().await,
         memory: get_memory().await,
-        load_avg: get_load_avg().await,
+        login_ssh: get_login_ssh().await,
+        login_auth: get_login_auth().await,
         disk: get_disk().await,
         network: get_network().await,
+        io: get_disk_io().await,
         uptime: get_uptime().await,
     })
 }
@@ -749,33 +769,223 @@ async fn get_memory() -> f32 {
     ((total - available) / total) * 100.0
 }
 async fn get_network() -> String {
-    let net = read_to_string("/proc/net/dev").await.unwrap();
+    let interface = "wlan0";
+    let output = match Command::new("sar").args(["-n", "DEV"]).output().await {
+        Ok(o) => o,
+        Err(_) => return "Net: n/a".into(),
+    };
 
-    let mut rx: u64 = 0;
-    let mut tx: u64 = 0;
+    let stdout = String::from_utf8_lossy(&output.stdout);
 
-    for line in net.lines().skip(2) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
+    let mut samples = Vec::new();
 
-        let rx_bytes: u64 = parts[1].parse().unwrap_or(0);
-        let tx_bytes: u64 = parts[9].parse().unwrap_or(0);
+    for line in stdout.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
 
-        rx += rx_bytes;
-        tx += tx_bytes;
+        if cols.len() < 6 {
+            continue;
+        }
+
+        // skip headers
+        if cols[0] == "IFACE" || cols[0] == "Linux" || cols[0] == "Average:" {
+            continue;
+        }
+
+        // SAR formats:
+        // time AM iface rxpck/s txpck/s rxkB/s txkB/s
+        // OR:
+        // time iface rxpck/s txpck/s rxkB/s txkB/s
+
+        let iface_index = if cols.len() == 7 { 2 } else { 1 };
+
+        let iface = cols.get(iface_index).unwrap_or(&"");
+        if iface != &interface {
+            continue;
+        }
+
+        let rx_kb = cols
+            .get(iface_index + 3)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+
+        let tx_kb = cols
+            .get(iface_index + 4)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+
+        samples.push((rx_kb, tx_kb));
     }
 
+    if samples.is_empty() {
+        return "Net: n/a".into();
+    }
+
+    let recent = samples.iter().rev().take(5);
+
+    let mut rx = 0.0;
+    let mut tx = 0.0;
+    let mut n = 0.0;
+
+    for (r, t) in recent {
+        rx += r;
+        tx += t;
+        n += 1.0;
+    }
+
+    format!("Net: ↓ {} ↑ {}", human_rate(rx / n), human_rate(tx / n))
+}
+
+fn human_rate(kb_s: f64) -> String {
+    if kb_s >= 1024.0 * 1024.0 {
+        format!("{:.1}G", kb_s / 1024.0 / 1024.0)
+    } else if kb_s >= 1024.0 {
+        format!("{:.1}M", kb_s / 1024.0)
+    } else {
+        format!("{:.0}K", kb_s)
+    }
+}
+
+async fn get_login_ssh() -> String {
+    let output = match Command::new("journalctl")
+        .args([
+            "--since",
+            "24 hours ago",
+            "-u",
+            "ssh",
+            "--no-pager",
+            "-o",
+            "cat",
+        ])
+        .output()
+        .await
+    {
+        Ok(o) => o,
+        Err(_) => return "SSH: n/a".into(),
+    };
+
+    let logs = String::from_utf8_lossy(&output.stdout);
+
+    let accepted = logs
+        .lines()
+        .filter(|line| line.contains("Accepted"))
+        .count();
+
+    let failed = logs
+        .lines()
+        .filter(|line| line.contains("Failed password"))
+        .count();
+
+    format!("SSH: {}✓ {}✗", accepted, failed)
+}
+
+async fn get_login_auth() -> String {
+    let output = match Command::new("journalctl")
+        .args([
+            "CONTAINER_NAME=authelia",
+            "--since",
+            "24 hours ago",
+            "--no-pager",
+            "-o",
+            "cat",
+        ])
+        .output()
+        .await
+    {
+        Ok(o) => o,
+        Err(_) => return "Authelia: n/a".into(),
+    };
+
+    let logs = String::from_utf8_lossy(&output.stdout);
+
+    let mut successful = 0;
+    let mut failed = 0;
+
+    for line in logs.lines() {
+        if line.contains("Successful 1FA authentication") {
+            successful += 1;
+        } else if line.contains("Unsuccessful 1FA authentication") {
+            failed += 1;
+        }
+    }
+
+    format!("Auth: {}✓ {}✗", successful, failed)
+}
+
+async fn get_disk_io() -> String {
+    let output = match Command::new("sar").args(["-b"]).output().await {
+        Ok(output) => output,
+        Err(_) => return "Disk: n/a".into(),
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    let mut samples: Vec<(f64, f64)> = Vec::new();
+
+    for line in stdout.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+
+        // Typical:
+        // 12:00:01 AM 12.34 0.00 4567.89 1234.56 ...
+        if cols.len() < 6 {
+            continue;
+        }
+
+        if cols[0] == "Average:" {
+            continue;
+        }
+
+        let bread_s = cols[4].parse::<f64>().unwrap_or(0.0);
+        let bwrtn_s = cols[5].parse::<f64>().unwrap_or(0.0);
+
+        samples.push((bread_s, bwrtn_s));
+    }
+
+    if samples.is_empty() {
+        return "Disk: n/a".into();
+    }
+
+    let recent = samples.iter().rev().take(5);
+
+    let mut read_sum = 0.0;
+    let mut write_sum = 0.0;
+    let mut count = 0;
+
+    for (r, w) in recent {
+        read_sum += r;
+        write_sum += w;
+        count += 1;
+    }
+
+    let read_avg = read_sum / count as f64;
+    let write_avg = write_sum / count as f64;
+
+    // SAR reports blocks/s; Linux block size is typically 512 bytes.
+    let read_bps = read_avg * 512.0;
+    let write_bps = write_avg * 512.0;
+
     format!(
-        "RX: {} MB | TX: {} MB | Since last Reboot",
-        rx / 1024 / 1024,
-        tx / 1024 / 1024
+        "Disk: ↓ {} ↑ {}",
+        human_rate_disk(read_bps),
+        human_rate_disk(write_bps)
     )
 }
-async fn get_load_avg() -> String {
-    let load = read_to_string("/proc/loadavg").await.unwrap();
-    let parts: Vec<&str> = load.split_whitespace().collect();
 
-    format!("1m: {} | 5m: {} | 15m: {}", parts[0], parts[1], parts[2])
+fn human_rate_disk(bytes_per_sec: f64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+
+    if bytes_per_sec >= GB {
+        format!("{:.1}G", bytes_per_sec / GB)
+    } else if bytes_per_sec >= MB {
+        format!("{:.1}M", bytes_per_sec / MB)
+    } else if bytes_per_sec >= KB {
+        format!("{:.1}K", bytes_per_sec / KB)
+    } else {
+        format!("{:.0}B", bytes_per_sec)
+    }
 }
+
 async fn get_disk() -> u8 {
     let output = Command::new("df").args(["-h", "/"]).output().await.unwrap();
 
