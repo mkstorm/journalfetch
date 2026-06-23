@@ -13,7 +13,7 @@
   
   ![api](images/api.png)
 
-  The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs. It also shows some simpl system metrics with a refresh button:
+  The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs. It also shows some simple system metrics with a refresh button:
   ![log](images/log2.png)
 
   When querying logs for a service or a container, a sticky bar on top of the logs section will appear indicating if the service or docker container is running:
@@ -50,6 +50,8 @@
     * Netbird logs
     * Docker logs
 
-  The kernel logs will show firewall blocks (maybe check logging is on if tou are using UFW for example).
+  * Some of the metrics require `SAR` to be installed, from the `sysstat` package
+
+  The kernel logs will show firewall blocks (maybe check logging is on if you are using UFW for example).
 
   In this repo is an example `.service` file so we can add this to run as a system service.
