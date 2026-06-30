@@ -13,7 +13,7 @@
   
   ![api](images/api.png)
 
-  The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs. It also shows some simple system metrics with a refresh button:
+  The second endpoint is `/log`, this shows a small dashboard where we can query journald for logs.
   ![log](images/log.png)
 
   When querying logs for a service or a container, a sticky bar on top of the logs section will appear indicating if the service or docker container is running:
