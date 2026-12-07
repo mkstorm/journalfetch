@@ -37,7 +37,7 @@
 # Notes
   * By default the log viewer shows the tail of the log with the last 50 lines.
 
-  * Pipe container to journald example:
+  * Pipe container logs to journald:
     ``` yaml
     logging:
       driver: journald
@@ -49,8 +49,6 @@
     * Nginx `accesss.log`
     * Netbird logs
     * Docker logs
-
-  * Some of the metrics require `SAR` to be installed, from the `sysstat` package
 
   The kernel logs will show firewall blocks (maybe check logging is on if you are using UFW for example).
 
