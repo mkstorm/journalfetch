@@ -53,3 +53,8 @@
   The kernel logs will show firewall blocks (maybe check logging is on if you are using UFW for example).
 
   In this repo is an example `.service` file so we can add this to run as a system service.
+
+# Improvements
+  * Fetch more systemd data.
+  * Customizable data fetch (log length, fields, etc.).
+  * Tail function on logs/auto refresh.
